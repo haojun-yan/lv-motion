@@ -1,0 +1,15 @@
+.math-inline > .katex { font-size: 1em; }
+.kernel-ratio { white-space: nowrap; }
+
+.plot-math-label {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100%;
+  place-items: center;
+  white-space: nowrap;
+}
+
+.plot-math-label > .math-inline,
+.plot-math-label .katex {
+  line-height: 0;
+}

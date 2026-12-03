@@ -1,0 +1,327 @@
+--- a/setup.py
++++ b/setup.py
+@@ -91,12 +91,10 @@
+             'matplotlib>=2.2.2',
+             'nibabel>=2.3.3',
+             'pillow>=5.4.1',
+-            'torch==1.6',
+-            'torchvision==0.7',
++            'torch>=2.11,<2.12',
++            'torchvision>=0.26,<0.27',
+             'psutil>=5.4.8',
+             'vtk>=8.2.0',
+-            'pykeops==1.4.1',
+-            'PyQt5'
+         ],
+         extra_link_args=['-Wl,-headerpad_max_install_names']
+     )
+@@ -143,12 +141,10 @@
+             'matplotlib>=2.2.2',
+             'nibabel>=2.3.3',
+             'pillow>=5.4.1',
+-            'torch==1.4',
+-            'torchvision==0.5',
++            'torch>=2.11,<2.12',
++            'torchvision>=0.26,<0.27',
+             'psutil>=5.4.8',
+             'vtk>=8.2.0',
+-            'pykeops==1.4.1',
+-            'PyQt5'
+         ],
+         extra_link_args=['-Wl,-headerpad_max_install_names']
+     )
+--- a/deformetrica/__init__.py
++++ b/deformetrica/__init__.py
+@@ -1,4 +1,4 @@
+-__version__ = '4.3.0'
++__version__ = '4.3.0+windows.3'
+ 
+ # api
+ from .api import Deformetrica
+@@ -33,4 +33,10 @@
+ from .support import utilities as utils
+ 
+ # gui
+-from . import gui as gui
++def __getattr__(name):
++    if name == "gui":
++        from importlib import import_module
++        module = import_module(".gui", __name__)
++        globals()[name] = module
++        return module
++    raise AttributeError(name)
+--- a/deformetrica/api/deformetrica.py
++++ b/deformetrica/api/deformetrica.py
+@@ -2,7 +2,10 @@
+ import logging
+ import math
+ import os
+-import resource
++try:
++    import resource
++except ImportError:
++    resource = None
+ import sys
+ import time
+ 
+@@ -37,7 +40,7 @@
+     # Constructor & destructor.
+     ####################################################################################################################
+ 
+-    def __init__(self, output_dir=default.output_dir, verbosity='INFO'):
++    def __init__(self, output_dir=default.output_dir, verbosity='INFO', *, log_to_file=True):
+         """
+         Constructor
+         :param str output_dir: Path to the output directory
+@@ -56,11 +59,12 @@
+             logger.handlers.clear()
+ 
+         # file logger
+-        logger_file_handler = logging.FileHandler(
+-            os.path.join(self.output_dir, time.strftime("%Y-%m-%d-%H%M%S", time.gmtime()) + '_info.log'), mode='w')
+-        logger_file_handler.setFormatter(logging.Formatter(default.logger_format))
+-        logger_file_handler.setLevel(logging.INFO)
+-        logger.addHandler(logger_file_handler)
++        if log_to_file:
++            logger_file_handler = logging.FileHandler(
++                os.path.join(self.output_dir, time.strftime("%Y-%m-%d-%H%M%S", time.gmtime()) + '_info.log'), mode='w')
++            logger_file_handler.setFormatter(logging.Formatter(default.logger_format))
++            logger_file_handler.setLevel(logging.INFO)
++            logger.addHandler(logger_file_handler)
+ 
+         # console logger
+         logger_stream_handler = logging.StreamHandler(stream=sys.stdout)
+@@ -114,7 +118,7 @@
+     ####################################################################################################################
+ 
+     def estimate_registration(self, template_specifications, dataset_specifications,
+-                              model_options={}, estimator_options={}, write_output=True):
++                              model_options={}, estimator_options={}, write_output=True, *, terminal_meshes_only=False):
+         """ Estimates the best possible deformation between two sets of objects.
+         Note: A registration is a particular case of the deterministic atlas application, with a fixed template object.
+ 
+@@ -124,8 +128,11 @@
+         :param dict model_options: Dictionary containing details about the model that is to be run.
+         :param dict estimator_options: Dictionary containing details about the optimization method. This will be passed to the optimizer's constructor.
+         :param bool write_output: Boolean that defines is output files will be written to disk.
++        :param bool terminal_meshes_only: Write only fitted terminal meshes after optimization.
+         :return:
+         """
++        if terminal_meshes_only and not write_output:
++            raise ValueError("terminal_meshes_only requires write_output=True.")
+         # Check and completes the input parameters.
+         template_specifications, model_options, estimator_options = self.further_initialization(
+             'Registration', template_specifications, model_options, dataset_specifications, estimator_options)
+@@ -144,7 +151,15 @@
+ 
+         try:
+             # Launch.
+-            self.__launch_estimator(estimator, write_output)
++            if terminal_meshes_only:
++                # Periodic estimator snapshots otherwise include the entire flow and optimizer state.
++                estimator.save_every_n_iters = estimator.max_iterations + 2
++            self.__launch_estimator(estimator, write_output and not terminal_meshes_only)
++            if terminal_meshes_only:
++                write_started = time.perf_counter()
++                statistical_model._write_model_predictions(dataset, estimator.individual_RER, estimator.output_dir,
++                                                            compute_residuals=False, write_flow=False)
++                statistical_model.terminal_write_seconds = time.perf_counter() - write_started
+         finally:
+             statistical_model.cleanup()
+ 
+@@ -754,16 +769,18 @@
+                              'the visit ages is %.2f') % (math.sqrt(model_options['initial_time_shift_variance']),
+                                                           math.sqrt(var_visit_age)))
+ 
+-        rlimit = resource.getrlimit(resource.RLIMIT_NOFILE)
++        rlimit = resource.getrlimit(resource.RLIMIT_NOFILE) if resource is not None else None
+         try:
+             # cf: https://discuss.pytorch.org/t/a-call-to-torch-cuda-is-available-makes-an-unrelated-multi-processing-computation-crash/4075/2?u=smth
+             torch.multiprocessing.set_start_method("spawn")
+             # cf: https://github.com/pytorch/pytorch/issues/11201
+             # torch.multiprocessing.set_sharing_strategy('file_system')
+-            torch.multiprocessing.set_sharing_strategy('file_descriptor')
++            if 'file_descriptor' in torch.multiprocessing.get_all_sharing_strategies():
++                torch.multiprocessing.set_sharing_strategy('file_descriptor')
+             # https://github.com/pytorch/pytorch/issues/973#issuecomment-346405667
+-            logger.debug("nofile (soft): " + str(rlimit[0]) + ", nofile (hard): " + str(rlimit[1]))
+-            resource.setrlimit(resource.RLIMIT_NOFILE, (rlimit[1], rlimit[1]))
++            if resource is not None:
++                logger.debug("nofile (soft): " + str(rlimit[0]) + ", nofile (hard): " + str(rlimit[1]))
++                resource.setrlimit(resource.RLIMIT_NOFILE, (rlimit[1], rlimit[1]))
+         except RuntimeError as e:
+             logger.warning(str(e))
+         except AssertionError:
+--- a/deformetrica/core/models/deterministic_atlas.py
++++ b/deformetrica/core/models/deterministic_atlas.py
+@@ -145,8 +145,8 @@
+ 
+         # Template.
+         (object_list, self.objects_name, self.objects_name_extension,
+-         self.objects_noise_variance, self.multi_object_attachment) = create_template_metadata(template_specifications,
+-                                                                                               self.dimension)
++         self.objects_noise_variance, self.multi_object_attachment) = create_template_metadata(
++            template_specifications, self.dimension, gpu_mode=gpu_mode)
+ 
+         self.template = DeformableMultiObject(object_list)
+         # self.template.update()
+@@ -501,7 +501,7 @@
+         # Write the model parameters.
+         self._write_model_parameters(output_dir)
+ 
+-    def _write_model_predictions(self, dataset, individual_RER, output_dir, compute_residuals=True):
++    def _write_model_predictions(self, dataset, individual_RER, output_dir, compute_residuals=True, write_flow=True):
+         device, _ = utilities.get_best_device(self.gpu_mode)
+ 
+         # Initialize.
+@@ -516,12 +516,9 @@
+             self.exponential.set_initial_momenta(momenta[i])
+             self.exponential.update()
+ 
+-            # Writing the whole flow.
+-            names = []
+-            for k, object_name in enumerate(self.objects_name):
+-                name = self.name + '__flow__' + object_name + '__subject_' + subject_id
+-                names.append(name)
+-            self.exponential.write_flow(names, self.objects_name_extension, self.template, template_data, output_dir)
++            if write_flow:
++                names = [self.name + '__flow__' + name + '__subject_' + subject_id for name in self.objects_name]
++                self.exponential.write_flow(names, self.objects_name_extension, self.template, template_data, output_dir)
+ 
+             deformed_points = self.exponential.get_template_points()
+             deformed_data = self.template.get_deformed_data(deformed_points, template_data)
+--- a/deformetrica/core/estimators/scipy_optimize.py
++++ b/deformetrica/core/estimators/scipy_optimize.py
+@@ -108,7 +108,7 @@
+                                       'maxcor': self.memory_length,
+                                       'disp': False
+                                   })
+-                msg = result.message.decode("utf-8")
++                msg = result.message.decode("utf-8") if isinstance(result.message, bytes) else str(result.message)
+                 if msg == 'ABNORMAL_TERMINATION_IN_LNSRCH':
+                     logger.info('>> Number of line search loops exceeded. Stopping.')
+ 
+--- a/deformetrica/support/kernels/__init__.py
++++ b/deformetrica/support/kernels/__init__.py
+@@ -6,12 +6,11 @@
+ 
+ class Type(Enum):
+     from ...support.kernels.torch_kernel import TorchKernel
+-    from ...support.kernels.keops_kernel import KeopsKernel
+ 
+     UNDEFINED = None
+     NO_KERNEL = None
+     TORCH = TorchKernel
+-    KEOPS = KeopsKernel
++    KEOPS = "keops"
+ 
+ 
+ instance_map = dict()
+@@ -42,7 +41,14 @@
+     res = None
+     hash = AbstractKernel.hash(kernel_type, cuda_type, gpu_mode, *args, **kwargs)
+     if hash not in instance_map:
+-        res = kernel_type.value(gpu_mode=gpu_mode, cuda_type=cuda_type, *args, **kwargs)    # instantiate
++        kernel_class = kernel_type.value
++        if kernel_type is Type.KEOPS:
++            try:
++                from .keops_kernel import KeopsKernel
++            except ImportError as error:
++                raise ImportError("KeOps is optional; install PyKeOps before selecting it.") from error
++            kernel_class = KeopsKernel
++        res = kernel_class(gpu_mode=gpu_mode, cuda_type=cuda_type, *args, **kwargs)
+         instance_map[hash] = res
+     else:
+         res = instance_map[hash]
+--- a/deformetrica/support/kernels/abstract_kernel.py
++++ b/deformetrica/support/kernels/abstract_kernel.py
+@@ -70,7 +70,8 @@
+ 
+         if gpu_mode in [GpuMode.FULL, GpuMode.KERNEL]:
+             # tensors should already be on the target device, if not, they will be moved
+-            dev, _ = utilities.get_best_device(gpu_mode=gpu_mode)
++            dev, _ = utilities.get_best_device(
++                gpu_mode=GpuMode.FULL if gpu_mode is GpuMode.KERNEL else gpu_mode)
+             t = utilities.move_data(t, device=dev)
+ 
+         elif gpu_mode is GpuMode.NONE:
+--- a/deformetrica/support/kernels/keops_kernel.py
++++ b/deformetrica/support/kernels/keops_kernel.py
+@@ -17,6 +17,7 @@
+             cuda_type = default.dtype
+ 
+         self.cuda_type = cuda_type
++        self.backend = "CPU" if gpu_mode is GpuMode.NONE else "GPU_1D"
+ 
+         self.gamma = 1. / default.tensor_scalar_type([self.kernel_width ** 2])
+ 
+@@ -32,7 +33,7 @@
+                  "X = Vi(" + str(dimension) + ")",
+                  "Y = Vj(" + str(dimension) + ")",
+                  "P = Vj(" + str(dimension) + ")"],
+-                reduction_op='Sum', axis=1, cuda_type=cuda_type))
++                reduction_op='Sum', axis=1))
+ 
+             self.point_cloud_convolve.append(Genred(
+                 "Exp(-G*SqDist(X,Y)) * P",
+@@ -40,7 +41,7 @@
+                  "X = Vi(" + str(dimension) + ")",
+                  "Y = Vj(" + str(dimension) + ")",
+                  "P = Vj(1)"],
+-                reduction_op='Sum', axis=1, cuda_type=cuda_type))
++                reduction_op='Sum', axis=1))
+ 
+             self.varifold_convolve.append(Genred(
+                 "Exp(-(WeightedSqDist(G, X, Y))) * Square((Nx|Ny)) * P",
+@@ -50,7 +51,7 @@
+                  "Nx = Vi(" + str(dimension) + ")",
+                  "Ny = Vj(" + str(dimension) + ")",
+                  "P = Vj(1)"],
+-                reduction_op='Sum', axis=1, cuda_type=cuda_type))
++                reduction_op='Sum', axis=1))
+ 
+             self.gaussian_convolve_gradient_x.append(Genred(
+                 "(Px|Py) * Exp(-G*SqDist(X,Y)) * (X-Y)",
+@@ -59,7 +60,7 @@
+                  "Y = Vj(" + str(dimension) + ")",
+                  "Px = Vi(" + str(dimension) + ")",
+                  "Py = Vj(" + str(dimension) + ")"],
+-                reduction_op='Sum', axis=1, cuda_type=cuda_type))
++                reduction_op='Sum', axis=1))
+ 
+     def __eq__(self, other):
+         return AbstractKernel.__eq__(self, other) and self.cuda_type == other.cuda_type
+@@ -79,7 +80,7 @@
+             gamma = self.gamma.to(x.device, dtype=x.dtype)
+ 
+             device_id = x.device.index if x.device.index is not None else -1
+-            res = self.gaussian_convolve[d - 2](gamma, x.contiguous(), y.contiguous(), p.contiguous(), device_id=device_id)
++            res = self.gaussian_convolve[d - 2](gamma, x.contiguous(), y.contiguous(), p.contiguous(), device_id=device_id, backend=self.backend)
+             return res.cpu() if self.gpu_mode is GpuMode.KERNEL else res
+ 
+         elif mode == 'pointcloud':
+@@ -96,7 +97,7 @@
+             gamma = self.gamma.to(x.device, dtype=x.dtype)
+ 
+             device_id = x.device.index if x.device.index is not None else -1
+-            res = self.point_cloud_convolve[d - 2](gamma, x.contiguous(), y.contiguous(), p.contiguous(), device_id=device_id)
++            res = self.point_cloud_convolve[d - 2](gamma, x.contiguous(), y.contiguous(), p.contiguous(), device_id=device_id, backend=self.backend)
+             return res.cpu() if self.gpu_mode is GpuMode.KERNEL else res
+ 
+         elif mode == 'varifold':
+@@ -120,7 +121,7 @@
+             gamma = self.gamma.to(x.device, dtype=x.dtype)
+ 
+             device_id = x.device.index if x.device.index is not None else -1
+-            res = self.varifold_convolve[d - 2](gamma, x.contiguous(), y.contiguous(), nx.contiguous(), ny.contiguous(), p.contiguous(), device_id=device_id)
++            res = self.varifold_convolve[d - 2](gamma, x.contiguous(), y.contiguous(), nx.contiguous(), ny.contiguous(), p.contiguous(), device_id=device_id, backend=self.backend)
+             return res.cpu() if self.gpu_mode is GpuMode.KERNEL else res
+ 
+         else:
+@@ -145,5 +146,5 @@
+         gamma = self.gamma.to(x.device, dtype=x.dtype)
+ 
+         device_id = x.device.index if x.device.index is not None else -1
+-        res = (-2 * gamma * self.gaussian_convolve_gradient_x[d - 2](gamma, x, y, px, py, device_id=device_id))
++        res = (-2 * gamma * self.gaussian_convolve_gradient_x[d - 2](gamma, x, y, px, py, device_id=device_id, backend=self.backend))
+         return res.cpu() if self.gpu_mode is GpuMode.KERNEL else res

@@ -1,0 +1,38 @@
+{
+  "deformetricaSource": {
+    "version": "4.3.0",
+    "filename": "deformetrica-4.3.0.tar.gz",
+    "url": "https://files.pythonhosted.org/packages/48/70/c7edc73595a287c97e40df9b6ff609dba1a27af8985d1fd409a449dd70a6/deformetrica-4.3.0.tar.gz",
+    "sha256": "17c54ef6881e89186e7080d56c5c2f39050852b47fccdd164314e868afad1a16"
+  },
+  "keopsSource": {
+    "version": "e890b208a4b5fd8e4e69d6c4314ee6656797ed94",
+    "filename": "keops-e890b208.zip",
+    "url": "https://codeload.github.com/Louis-Pujol/keops/zip/e890b208a4b5fd8e4e69d6c4314ee6656797ed94",
+    "sha256": "5dccbd89cfd5117ab4bc178c1a9c2a0896959912cf2e46ae8c947c7abbd50778"
+  },
+  "keopsToolchain": {
+    "version": "20250305",
+    "filename": "llvm-mingw-20250305-ucrt-x86_64.zip",
+    "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20250305/llvm-mingw-20250305-ucrt-x86_64.zip",
+    "sha256": "d955112db27ebbefec0b1fc77d4fcfe7b51ed767912e74e4e00b4a63e9d3ac97"
+  },
+  "ipcToolkit": {
+    "version": "1.6.1",
+    "filename": "ipctk-1.6.1-cp311-cp311-win_amd64.whl",
+    "url": "https://files.pythonhosted.org/packages/44/25/be42b459a3a0490a067bd45b91fa40429e6f46daa896a7f95fd2d4471483/ipctk-1.6.1-cp311-cp311-win_amd64.whl",
+    "sha256": "51241999edc5be4ee8549490b2936d11afc14821930b954c08d6930c20e40790"
+  },
+  "node": {
+    "version": "24.22.3",
+    "filename": "node-v24.22.3-win-x64.zip",
+    "url": "https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-x64.zip",
+    "sha256": "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f"
+  },
+  "pnpm": {
+    "version": "11.25.0",
+    "filename": "pnpm-11.25.0.tgz",
+    "url": "https://registry.npmjs.org/pnpm/-/pnpm-11.25.0.tgz",
+    "sha512": "5cde925b4f075f725eb71fbae18a42ffe784524789f19b61c731cb8721ec28aaee160e01a8d5af4fedb2a42cdbf300efe23db356b0d4a17b4d63e11f8ab7c956"
+  }
+}
